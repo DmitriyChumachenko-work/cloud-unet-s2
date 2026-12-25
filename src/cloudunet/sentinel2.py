@@ -2,8 +2,10 @@
 Sen2Cor scene classification (SCL): classes 8, 9 (cloud medium/high probability) and
 10 (thin cirrus) = cloud. These are *weak* labels: the network learns to imitate Sen2Cor,
 so for a real benchmark evaluate on a hand-labelled set such as 38-Cloud or CloudSEN12."""
+import json
 import os
 import re
+import urllib.request
 
 import numpy as np
 
@@ -14,12 +16,38 @@ CLOUD_SCL = (8, 9, 10)
 NODATA_SCL = (0, 1)
 
 
-def band_url(scene_id, band, root=ROOT):
+def _scene_dir(scene_id, root):
     m = SCENE.match(scene_id)
     if not m:
         raise ValueError(f"not a Sentinel-2 L2A COG scene id: {scene_id}")
     zone, lat_band, square, year, month = m.groups()
-    return f"{root}/{int(zone)}/{lat_band}/{square}/{year}/{int(month)}/{scene_id}/{band}.tif"
+    return f"{root}/{int(zone)}/{lat_band}/{square}/{year}/{int(month)}/{scene_id}"
+
+
+def band_url(scene_id, band, root=ROOT):
+    return f"{_scene_dir(scene_id, root)}/{band}.tif"
+
+
+def dn_offset(properties):
+    """Number to add to the digital numbers before dividing by 10000.
+
+    ESA products since baseline 04.00 (January 2022) carry +1000. The AWS copies usually have it
+    removed already, and then the scene metadata says ``earthsearch:boa_offset_applied: true``."""
+    if properties.get("earthsearch:boa_offset_applied"):
+        return 0
+    return -1000 if float(properties.get("s2:processing_baseline") or 0) >= 4 else 0
+
+
+def scene_offset(scene_id, root=ROOT):
+    """``dn_offset`` from the metadata file stored next to the bands."""
+    with urllib.request.urlopen(f"{_scene_dir(scene_id, root)}/{scene_id}.json", timeout=60) as r:
+        return dn_offset(json.load(r)["properties"])
+
+
+def to_reflectance(dn, offset):
+    """Digital numbers -> reflectance clipped to 0..1.5; 0 means no data and stays 0."""
+    dn = np.asarray(dn, dtype="float32")
+    return np.where(dn > 0, np.clip((dn + offset) / 10000.0, 0, 1.5), 0).astype("float32")
 
 
 def read_scene(scene_id, size=2048, offset=(0, 0), factor=1):
@@ -39,8 +67,7 @@ def read_scene(scene_id, size=2048, offset=(0, 0), factor=1):
             bands.append(s.read(1, window=win, out_shape=out, resampling=Resampling.average))
     with rasterio.open(band_url(scene_id, "SCL")) as s:
         scl = s.read(1, window=Window(c0, r0, size, size), out_shape=out, resampling=Resampling.mode)
-    x = np.stack(bands).astype("float32")
-    x = np.clip((x - 1000) / 10000.0, 0, 1.5)  # L2A since baseline 04.00 has +1000 offset
+    x = to_reflectance(np.stack(bands), scene_offset(scene_id))
     return x, np.isin(scl, CLOUD_SCL).astype("uint8"), (~np.isin(scl, NODATA_SCL)).astype("uint8")
 
 

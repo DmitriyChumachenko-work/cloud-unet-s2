@@ -5,33 +5,54 @@ trained model and a cloud-probability GeoTIFF in four commands.**
 
 ![Held-out Sentinel-2 scene near Astana, 17 June 2024](docs/demo_astana_2024-06-17.png)
 
-*A scene the model never saw (tile 42UXB near Astana, 17 June 2024, shown at 80 m). Left:
+*A scene the model never saw (tile 42UXB near Astana, 17 June 2024, whole tile). Left:
 true colour. Middle: the Sen2Cor scene-classification clouds the model learned from. Right:
-U-Net prediction, IoU 0.82 against Sen2Cor. A second held-out scene (tile 43UDR, 9 June 2024)
-gives IoU 0.81 ([image](docs/demo_43UDR_2024-06-09.png)).*
+U-Net prediction, IoU 0.81 against Sen2Cor. A second held-out scene (tile 43UDR, 9 June 2024)
+gives IoU 0.86 ([image](docs/demo_43UDR_2024-06-09.png)).*
 
 ## Quick start
 ```bash
 pip install "cloud-unet-s2 @ git+https://github.com/DmitriyChumachenko-work/cloud-unet-s2"
 
-# 1. 1,024 training patches (128 px at 40 m) from 16 partly cloudy scenes over Kazakhstan
-cloudunet make-s2 S2A_42UXB_20240518_0_L2A S2B_42UXB_20240503_0_L2A S2B_44UMB_20240514_0_L2A \
-  S2A_41UPQ_20240504_0_L2A S2A_43TFN_20240509_0_L2A ... --factor 2 --out patches/
+# 1. 992 training patches (128 px at 40 m) from 16 partly cloudy scenes over Kazakhstan
+cloudunet make-s2 $(cat docs/train_scenes.txt) --factor 2 --out patches/
 
-# 2. train (about 5 minutes on a 4-core laptop CPU, seconds per epoch on a GPU)
+# 2. train (about 6 minutes on 4 CPU cores, seconds per epoch on a GPU)
 cloudunet train --patches patches/ --epochs 12 --lr 3e-3 --out runs/s2
 
 # 3. predict a 4-band GeoTIFF (red, green, blue, NIR; Sentinel-2 L2A digital numbers)
-cloudunet predict runs/s2/best.pt scene_rgbn.tif cloud_prob.tif
+cloudunet predict runs/s2/best.pt scene_rgbn.tif cloud_prob.tif              # original ESA files since 2022
+cloudunet predict runs/s2/best.pt scene_rgbn.tif cloud_prob.tif --offset 0   # AWS copies, older files
 ```
-The trained weights from the run below are in `weights/s2_scl_kz_40m.pt`.
+The trained weights from the run below are in `weights/s2_scl_kz_40m.pt`. They were trained at
+40 m, so resample the input to about 40 m.
+
+**Mind the offset.** ESA products since January 2022 store reflectance × 10000 + 1000. The AWS
+copies usually have the 1000 removed already. `make-s2` reads this from the scene metadata;
+`predict` takes `--offset` and warns when the values do not look like the chosen one.
 
 ## Results of the reference run
-| | Patches | IoU | F1 | Accuracy |
+| | Size | IoU | F1 | Accuracy |
 |---|---:|---:|---:|---:|
-| Validation (3 scenes held out by scene) | 192 | 0.907 | 0.951 | 0.967 |
-| New scene, 42UXB, 2024-06-17 | 1024² px | 0.819 | 0.900 | 0.880 |
-| New scene, 43UDR, 2024-06-09 | 1024² px | 0.805 | 0.892 | 0.888 |
+| Validation (3 scenes held out by scene) | 170 patches | 0.802 | 0.890 | 0.940 |
+| New scene, 42UXB, 2024-06-17 | whole tile | 0.805 | 0.892 | 0.896 |
+| New scene, 43UDR, 2024-06-09 | whole tile | 0.857 | 0.923 | 0.933 |
+| New scene, 42UXB, 2026-08-31 | whole tile | 0.925 | 0.961 | 0.963 |
+| New scene, 42UXB, 2026-09-15 | whole tile | 0.849 | 0.918 | 0.934 |
+| New scene, 42UXB, 2026-09-17 | whole tile | 0.778 | 0.875 | 0.892 |
+
+The validation scenes also choose the best epoch, so the new scenes are the fairer test. Other
+dates of tile 42UXB are in the training set. To repeat a row (add `--png` for the picture, needs
+matplotlib):
+
+```bash
+python scripts/evaluate_scene.py weights/s2_scl_kz_40m.pt S2A_42UXB_20240617_0_L2A
+```
+
+**Fixed on 25 December 2026.** The first version subtracted the 1000 offset from AWS copies that no
+longer had it, so dark pixels became zero, and on original ESA files the model marked almost
+everything as cloud. The offset handling is corrected and the model is trained again on a new list
+of scenes, so these figures replace the earlier ones and the validation row is not comparable.
 
 U-Net with 1.96 M parameters (`--base 16`, 4 levels), BCE + Dice loss, AdamW with a one-cycle
 schedule, random flips and 90° rotations. Per-epoch log: [docs/train_history_s2_scl_kz.csv](docs/train_history_s2_scl_kz.csv).
@@ -62,6 +83,6 @@ pip install -e .[test] && pytest -q
 ```
 Tests run offline in under a minute: model shapes, loss and metrics, patch cutting, a short
 training run that must reach IoU > 0.8 on synthetic clouds, seam-free sliding-window
-inference and the 38-Cloud reader.
+inference, the 38-Cloud reader and the reflectance offset.
 
 MIT licence. Sentinel-2 data: Copernicus, ESA.

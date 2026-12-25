@@ -6,8 +6,8 @@ import torch
 
 from cloudunet import UNet, confusion, dice_bce_loss, scores
 from cloudunet.data import Cloud38, NpzPatches, split_files
-from cloudunet.predict import predict_array
-from cloudunet.sentinel2 import band_url, make_patches, to_patches
+from cloudunet.predict import predict_array, predict_geotiff
+from cloudunet.sentinel2 import band_url, dn_offset, make_patches, to_patches, to_reflectance
 from cloudunet.train import evaluate, fit, load
 
 
@@ -102,3 +102,39 @@ def test_cloud38_reader(tmp_path):
     x, y, v = ds[0]
     assert len(ds) == 1 and x.shape == (4, 16, 16) and float(y.mean()) == pytest.approx(255 / 256)
     assert float(v[0, 0, 0]) == 0 and float(x[0, 1, 1]) == pytest.approx(30000 / 65535)
+
+
+def test_offset_follows_scene_metadata():
+    assert dn_offset({"s2:processing_baseline": "05.10", "earthsearch:boa_offset_applied": True}) == 0
+    assert dn_offset({"s2:processing_baseline": "05.10", "earthsearch:boa_offset_applied": False}) == -1000
+    assert dn_offset({"s2:processing_baseline": "05.10"}) == -1000
+    assert dn_offset({"s2:processing_baseline": "03.01"}) == 0
+
+
+def test_dark_pixels_survive_and_nodata_stays_zero():
+    x = to_reflectance(np.array([0, 300, 5000], "uint16"), 0)
+    assert np.allclose(x, [0, 0.03, 0.5])
+    assert np.allclose(to_reflectance(np.array([0, 1300, 6000], "uint16"), -1000), x)
+
+
+def test_esa_file_and_aws_copy_give_the_same_mask(tmp_path):
+    import warnings
+
+    import rasterio
+    from rasterio.transform import from_origin
+    aws = np.random.default_rng(2).integers(100, 9000, (4, 64, 64)).astype("uint16")
+    prof = dict(driver="GTiff", width=64, height=64, count=4, dtype="uint16", crs="EPSG:32642",
+                transform=from_origin(5e5, 5e6, 40, 40))
+    for name, dn in (("aws", aws), ("esa", aws + 1000)):
+        with rasterio.open(tmp_path / f"{name}.tif", "w", **prof) as d:
+            d.write(dn)
+    out = tmp_path / "out.tif"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        a = predict_geotiff(_Mean(), tmp_path / "aws.tif", out, offset=0, tile=64, overlap=16)
+        b = predict_geotiff(_Mean(), tmp_path / "esa.tif", out, offset=-1000, tile=64, overlap=16)
+    assert np.allclose(a, b, atol=1e-5)
+    with pytest.warns(UserWarning, match="offset 0"):
+        predict_geotiff(_Mean(), tmp_path / "aws.tif", out, offset=-1000, tile=64, overlap=16)
+    with pytest.warns(UserWarning, match="offset -1000"):
+        predict_geotiff(_Mean(), tmp_path / "esa.tif", out, offset=0, tile=64, overlap=16)

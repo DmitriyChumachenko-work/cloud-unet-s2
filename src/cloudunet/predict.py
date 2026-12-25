@@ -1,6 +1,10 @@
 """Sliding-window inference on a large image with overlap blending."""
+import warnings
+
 import numpy as np
 import torch
+
+from .sentinel2 import to_reflectance
 
 
 def _weights(tile):
@@ -31,13 +35,31 @@ def predict_array(model, x, tile=256, overlap=64, device="cpu", batch=8):
     return (acc / wsum)[:H, :W]
 
 
-def predict_geotiff(model, src_path, dst_path, scale=1 / 10000.0, offset=-1000, **kw):
-    """4-band GeoTIFF (red, green, blue, nir) -> single-band uint8 cloud probability (0-100)."""
+def check_offset(dn, offset):
+    """Warn when the digital numbers do not look like the chosen offset."""
+    valid = dn[dn > 0]
+    if not valid.size:
+        return
+    dark = float((valid < 1000).mean())
+    if offset == -1000 and dark > 0.01:
+        warnings.warn(f"{dark:.0%} of the values are below 1000, so the +1000 offset seems to be removed "
+                      "already (as in the AWS copies): use offset 0")
+    elif offset == 0 and dark == 0:
+        warnings.warn("no values below 1000: if this is an original ESA product since January 2022, "
+                      "use offset -1000")
+
+
+def predict_geotiff(model, src_path, dst_path, offset=-1000, **kw):
+    """4-band Sentinel-2 L2A GeoTIFF (red, green, blue, nir) -> uint8 cloud probability (0-100).
+
+    ``offset`` is added to the digital numbers: -1000 for original ESA products since January 2022,
+    0 for older products and for the AWS copies, where it is already removed."""
     import rasterio
     with rasterio.open(src_path) as s:
-        x = (s.read().astype("float32") + offset) * scale
+        dn = s.read()
         prof = s.profile
-    prob = predict_array(model, np.clip(x, 0, 1.5), **kw)
+    check_offset(dn, offset)
+    prob = predict_array(model, to_reflectance(dn, offset), **kw)
     prof.update(count=1, dtype="uint8", nodata=255, compress="deflate")
     with rasterio.open(dst_path, "w", **prof) as d:
         d.write((prob * 100).round().astype("uint8"), 1)

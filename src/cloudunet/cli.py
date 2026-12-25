@@ -38,6 +38,9 @@ def main(argv=None):
     p.add_argument("dst")
     p.add_argument("--tile", type=int, default=256)
     p.add_argument("--overlap", type=int, default=64)
+    p.add_argument("--offset", type=float, default=-1000,
+                   help="added to the digital numbers: -1000 for original ESA files since 2022 (default), "
+                        "0 for the AWS copies and older files")
     a = ap.parse_args(argv)
 
     if a.cmd == "make-s2":
@@ -62,7 +65,7 @@ def main(argv=None):
     if a.cmd == "predict":
         from .predict import predict_geotiff
         from .train import load
-        prob = predict_geotiff(load(a.checkpoint), a.src, a.dst, tile=a.tile, overlap=a.overlap)
+        prob = predict_geotiff(load(a.checkpoint), a.src, a.dst, offset=a.offset, tile=a.tile, overlap=a.overlap)
         print(f"cloud cover {float((prob > 0.5).mean()):.1%} -> {a.dst}")
         return 0
 
