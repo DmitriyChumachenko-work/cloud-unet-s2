@@ -4,7 +4,7 @@ import warnings
 import numpy as np
 import torch
 
-from .sentinel2 import to_reflectance
+from .sentinel2 import BANDS_SWIR, to_reflectance
 
 
 def _weights(tile):
@@ -50,12 +50,16 @@ def check_offset(dn, offset):
 
 
 def predict_geotiff(model, src_path, dst_path, offset=-1000, **kw):
-    """4-band Sentinel-2 L2A GeoTIFF (red, green, blue, nir) -> uint8 cloud probability (0-100).
+    """Sentinel-2 L2A GeoTIFF with the bands of the model -> uint8 cloud probability (0-100).
 
+    Bands: red, green, blue, nir (B8A) and, for a five-band model, SWIR (B11).
     ``offset`` is added to the digital numbers: -1000 for original ESA products since January 2022,
     0 for older products and for the AWS copies, where it is already removed."""
     import rasterio
+    bands = model.in_ch
     with rasterio.open(src_path) as s:
+        if s.count != bands:
+            raise ValueError(f"the model needs {bands} bands ({', '.join(BANDS_SWIR[:bands])}), {src_path} has {s.count}")
         dn = s.read()
         prof = s.profile
     check_offset(dn, offset)

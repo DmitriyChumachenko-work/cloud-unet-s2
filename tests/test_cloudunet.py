@@ -75,6 +75,8 @@ def test_fit_learns_bright_clouds(tmp_path):
 
 
 class _Mean(torch.nn.Module):
+    in_ch = 4
+
     def forward(self, x):
         return (x.mean(1, keepdim=True) - 0.5) * 50
 
@@ -138,3 +140,27 @@ def test_esa_file_and_aws_copy_give_the_same_mask(tmp_path):
         predict_geotiff(_Mean(), tmp_path / "aws.tif", out, offset=-1000, tile=64, overlap=16)
     with pytest.warns(UserWarning, match="offset -1000"):
         predict_geotiff(_Mean(), tmp_path / "esa.tif", out, offset=0, tile=64, overlap=16)
+
+
+def test_five_band_model_is_trained_from_patches_and_checks_the_file(tmp_path):
+    import rasterio
+    from cloudunet.cli import main
+    from cloudunet.train import load
+    rng = np.random.default_rng(0)
+    for part, n in (("train", 6), ("val", 2)):
+        (tmp_path / part).mkdir()
+        for i in range(n):
+            y = np.zeros((32, 32), "uint8")
+            y[:, 16:] = 1
+            np.savez(tmp_path / part / f"s{i}__0.npz", x=(rng.random((5, 32, 32)) * 0.1 + y * 0.5).astype("float16"), y=y)
+    main(["train", "--patches", str(tmp_path / "train"), "--val-patches", str(tmp_path / "val"), "--epochs", "1",
+          "--batch", "2", "--base", "4", "--out", str(tmp_path / "run")])
+    model = load(tmp_path / "run" / "best.pt")
+    assert model.in_ch == 5
+    for bands in (4, 5):
+        with rasterio.open(tmp_path / f"{bands}.tif", "w", driver="GTiff", width=32, height=32, count=bands,
+                           dtype="uint16") as d:
+            d.write(rng.integers(100, 9000, (bands, 32, 32)).astype("uint16"))
+    assert predict_geotiff(model, tmp_path / "5.tif", tmp_path / "out.tif", offset=0, tile=32, overlap=8).shape == (32, 32)
+    with pytest.raises(ValueError, match="5 bands"):
+        predict_geotiff(model, tmp_path / "4.tif", tmp_path / "out.tif", offset=0, tile=32, overlap=8)

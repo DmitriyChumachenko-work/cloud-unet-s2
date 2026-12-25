@@ -3,7 +3,7 @@
   cloudunet make-s2 S2A_42UXB_20240518_0_L2A ... --out patches/
   cloudunet train --patches patches/ --epochs 30 --out runs/s2
   cloudunet train --cloud38 /data/38-Cloud_training --epochs 30 --out runs/c38
-  cloudunet predict runs/s2/best.pt scene_4band.tif cloud_prob.tif
+  cloudunet predict runs/s2/best.pt scene.tif cloud_prob.tif
 """
 import argparse
 import glob
@@ -25,6 +25,7 @@ def main(argv=None):
     src = t.add_mutually_exclusive_group(required=True)
     src.add_argument("--patches", help="folder of .npz patches")
     src.add_argument("--cloud38", help="38-Cloud training root")
+    t.add_argument("--val-patches", help="separate folder of validation patches; without it --val is split off")
     t.add_argument("--epochs", type=int, default=30)
     t.add_argument("--batch", type=int, default=16)
     t.add_argument("--lr", type=float, default=1e-3)
@@ -32,7 +33,7 @@ def main(argv=None):
     t.add_argument("--val", type=float, default=0.2)
     t.add_argument("--workers", type=int, default=0)
     t.add_argument("--out", default="runs/exp")
-    p = sub.add_parser("predict", help="cloud probability for a 4-band GeoTIFF (R,G,B,NIR)")
+    p = sub.add_parser("predict", help="cloud probability for a GeoTIFF with bands R, G, B, NIR (B8A) and, for the SWIR model, B11")
     p.add_argument("checkpoint")
     p.add_argument("src")
     p.add_argument("dst")
@@ -53,13 +54,17 @@ def main(argv=None):
         from .data import Cloud38, NpzPatches, split_files
         from .train import fit
         if a.patches:
-            tr, va = split_files(glob.glob(os.path.join(a.patches, "*.npz")), a.val)
+            tr = glob.glob(os.path.join(a.patches, "*.npz"))
+            if a.val_patches:
+                va = glob.glob(os.path.join(a.val_patches, "*.npz"))
+            else:
+                tr, va = split_files(tr, a.val)
             train_ds, val_ds = NpzPatches(tr, train=True), NpzPatches(va)
         else:
             names = Cloud38(a.cloud38).names
             tr, va = split_files(names, a.val, group=lambda n: n.split("LC08")[-1][:30])
             train_ds, val_ds = Cloud38(a.cloud38, names=tr, train=True), Cloud38(a.cloud38, names=va)
-        fit(train_ds, val_ds, a.out, a.epochs, a.batch, a.lr, a.base, workers=a.workers)
+        fit(train_ds, val_ds, a.out, a.epochs, a.batch, a.lr, a.base, in_ch=len(train_ds[0][0]), workers=a.workers)
         return 0
 
     if a.cmd == "predict":

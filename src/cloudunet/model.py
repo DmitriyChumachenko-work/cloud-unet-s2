@@ -23,7 +23,7 @@ class UNet(nn.Module):
         self.up = nn.ModuleList(DoubleConv(chs[i + 1] + chs[i], chs[i]) for i in reversed(range(depth)))
         self.drop = nn.Dropout2d(dropout)
         self.head = nn.Conv2d(chs[0], n_classes, 1)
-        self.depth = depth
+        self.depth, self.in_ch = depth, in_ch
 
     def forward(self, x):
         skips = [self.inc(x)]

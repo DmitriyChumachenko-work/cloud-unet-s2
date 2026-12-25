@@ -29,7 +29,7 @@ def fit(train_ds, val_ds, out_dir, epochs=20, batch=16, lr=1e-3, base=16, in_ch=
     torch.manual_seed(seed)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     os.makedirs(out_dir, exist_ok=True)
-    model = UNet(in_ch=in_ch, base=base).to(device)
+    model = UNet(in_ch=in_ch, base=base).to(device, memory_format=torch.channels_last)  # faster on a CPU
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=epochs * max(1, -(-len(train_ds) // batch)))
     tl = DataLoader(train_ds, batch_size=batch, shuffle=True, num_workers=workers, drop_last=len(train_ds) > batch)
@@ -40,7 +40,7 @@ def fit(train_ds, val_ds, out_dir, epochs=20, batch=16, lr=1e-3, base=16, in_ch=
         model.train()
         t0, run = time.time(), 0.0
         for x, y, v in tl:
-            x, y, v = x.to(device), y.to(device), v.to(device)
+            x, y, v = x.to(device, memory_format=torch.channels_last), y.to(device), v.to(device)
             opt.zero_grad()
             loss = dice_bce_loss(model(x), y, v)
             loss.backward()

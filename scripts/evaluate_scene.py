@@ -9,7 +9,7 @@ import torch
 
 from cloudunet.metrics import confusion, scores
 from cloudunet.predict import predict_array
-from cloudunet.sentinel2 import read_scene
+from cloudunet.sentinel2 import BANDS_SWIR, read_scene
 from cloudunet.train import load
 
 
@@ -39,8 +39,9 @@ def main():
     p.add_argument("scene")
     p.add_argument("--png")
     a = p.parse_args()
-    x, y, valid = read_scene(a.scene, size=5490, factor=2)
-    prob = predict_array(load(a.checkpoint), x)
+    model = load(a.checkpoint)
+    x, y, valid = read_scene(a.scene, size=5490, factor=2, names=BANDS_SWIR[:model.in_ch])
+    prob = predict_array(model, x)
     logits = torch.logit(torch.from_numpy(prob).double(), eps=1e-9)
     s = scores(*confusion(logits, torch.from_numpy(y).double(), torch.from_numpy(valid).double()))
     print(a.scene, " ".join(f"{k} {v:.3f}" for k, v in s.items()))

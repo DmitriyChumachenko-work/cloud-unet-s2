@@ -12,6 +12,7 @@ import numpy as np
 ROOT = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs"
 SCENE = re.compile(r"^S2[ABC]_(\d{1,2})([C-X])([A-Z]{2})_(\d{4})(\d{2})\d{2}_\d+_L2A$")
 BANDS = ("B04", "B03", "B02", "B8A")   # red, green, blue, nir: same order as 38-Cloud
+BANDS_SWIR = BANDS + ("B11",)          # snow is dark in B11, clouds are bright
 CLOUD_SCL = (8, 9, 10)
 NODATA_SCL = (0, 1)
 
@@ -50,9 +51,9 @@ def to_reflectance(dn, offset):
     return np.where(dn > 0, np.clip((dn + offset) / 10000.0, 0, 1.5), 0).astype("float32")
 
 
-def read_scene(scene_id, size=2048, offset=(0, 0), factor=1):
+def read_scene(scene_id, size=2048, offset=(0, 0), factor=1, names=BANDS):
     """Window of ``size`` px at 20 m (or coarser with ``factor``) starting at ``offset`` (row, col).
-    Returns x (4, H, W) reflectance, y (H, W) cloud 0/1, valid (H, W) 0/1."""
+    Returns x (bands, H, W) reflectance, y (H, W) cloud 0/1, valid (H, W) 0/1."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.windows import Window
@@ -60,7 +61,7 @@ def read_scene(scene_id, size=2048, offset=(0, 0), factor=1):
     r0, c0 = offset
     out = (size // factor, size // factor)
     bands = []
-    for b in BANDS:
+    for b in names:
         with rasterio.open(band_url(scene_id, b)) as s:
             k = 2 if s.res[0] < 15 else 1  # 10 m bands -> 20 m grid
             win = Window(c0 * k, r0 * k, size * k, size * k)
